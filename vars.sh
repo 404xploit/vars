@@ -368,12 +368,16 @@ setup_output() {
         die "O caminho de saída existe e não é um diretório: $OUTPUT_DIR"
     fi
     [[ ! -L "$OUTPUT_DIR" ]] || die "O diretório de saída não pode ser um link simbólico: $OUTPUT_DIR"
-    for path in recon xss sqli log4j nuclei misc meta; do
+    for path in recon xss sqli log4j nuclei misc meta misc/xray-reports; do
         [[ ! -L "$OUTPUT_DIR/$path" ]] || die "Caminho de saída não pode ser link simbólico: $OUTPUT_DIR/$path"
         if [[ -e "$OUTPUT_DIR/$path" && ! -d "$OUTPUT_DIR/$path" ]]; then
             die "Caminho de saída deve ser um diretório: $OUTPUT_DIR/$path"
         fi
     done
+    [[ ! -L "$OUTPUT_DIR/misc/xray.html" ]] || die "Relatório Xray não pode ser link simbólico: $OUTPUT_DIR/misc/xray.html"
+    if [[ -e "$OUTPUT_DIR/misc/xray.html" && ! -f "$OUTPUT_DIR/misc/xray.html" ]]; then
+        die "Relatório Xray deve ser um arquivo regular: $OUTPUT_DIR/misc/xray.html"
+    fi
     for path in vars.log run.txt summary.txt targets.txt tool-status.tsv module-status.tsv execution-status.tsv scope.txt out-of-scope.tsv; do
         [[ ! -L "$OUTPUT_DIR/meta/$path" ]] || die "Caminho de saída não pode ser link simbólico: $OUTPUT_DIR/meta/$path"
         if [[ -e "$OUTPUT_DIR/meta/$path" && ! -f "$OUTPUT_DIR/meta/$path" ]]; then
@@ -387,10 +391,14 @@ setup_output() {
     reject_symlink_ancestors "$OUTPUT_DIR"
     [[ ! -L "$OUTPUT_DIR" ]] || die "O diretório de saída não pode ser um link simbólico: $OUTPUT_DIR"
     mkdir -p -- "$OUTPUT_DIR"/{recon,xss,sqli,log4j,nuclei,misc,meta}
-    for path in recon xss sqli log4j nuclei misc meta; do
+    for path in recon xss sqli log4j nuclei misc meta misc/xray-reports; do
         [[ ! -L "$OUTPUT_DIR/$path" ]] || die "Caminho de saída não pode ser link simbólico: $OUTPUT_DIR/$path"
-        [[ -d "$OUTPUT_DIR/$path" ]] || die "Caminho de saída deve ser um diretório: $OUTPUT_DIR/$path"
+        [[ -d "$OUTPUT_DIR/$path" || "$path" == "misc/xray-reports" ]] || die "Caminho de saída deve ser um diretório: $OUTPUT_DIR/$path"
     done
+    [[ ! -L "$OUTPUT_DIR/misc/xray.html" ]] || die "Relatório Xray não pode ser link simbólico: $OUTPUT_DIR/misc/xray.html"
+    if [[ -e "$OUTPUT_DIR/misc/xray.html" && ! -f "$OUTPUT_DIR/misc/xray.html" ]]; then
+        die "Relatório Xray deve ser um arquivo regular: $OUTPUT_DIR/misc/xray.html"
+    fi
     for path in vars.log run.txt summary.txt targets.txt tool-status.tsv module-status.tsv execution-status.tsv scope.txt out-of-scope.tsv; do
         [[ ! -L "$OUTPUT_DIR/meta/$path" ]] || die "Caminho de saída não pode ser link simbólico: $OUTPUT_DIR/meta/$path"
         if [[ -e "$OUTPUT_DIR/meta/$path" && ! -f "$OUTPUT_DIR/meta/$path" ]]; then
@@ -415,7 +423,6 @@ setup_output() {
     : > "$SCOPE_HOSTS_FILE"
     printf 'source\turl\taction\treason\n' > "$OUT_OF_SCOPE_FILE"
 }
-
 check_optional_tools() {
     local tool location
     log INFO "Inventário de ferramentas (ausentes não interrompem a execução):"
@@ -773,6 +780,7 @@ run_log4j_target() {
 
 run_paramspider() {
     local targets="$1" url host hosts="$TMP_DIR/paramspider-hosts.txt"
+    local first_failure=0 command_rc
     : > "$hosts"
     while IFS= read -r url; do
         [[ -n "$url" ]] || continue
@@ -783,11 +791,24 @@ run_paramspider() {
     while IFS= read -r host; do
         [[ -n "$host" ]] || continue
         if [[ -f "$PARAMSPIDER" ]]; then
-            "$PYTHON_BIN" "$PARAMSPIDER" -d "$host" --quiet
+            if "$PYTHON_BIN" "$PARAMSPIDER" -d "$host" --quiet; then
+                :
+            else
+                command_rc=$?
+                (( first_failure != 0 )) || first_failure="$command_rc"
+                warn "ParamSpider falhou para ${host} (rc=${command_rc})"
+            fi
         else
-            paramspider -d "$host" --quiet
+            if paramspider -d "$host" --quiet; then
+                :
+            else
+                command_rc=$?
+                (( first_failure != 0 )) || first_failure="$command_rc"
+                warn "ParamSpider falhou para ${host} (rc=${command_rc})"
+            fi
         fi
     done < "$hosts"
+    return "$first_failure"
 }
 
 run_xsstrike_all() {
@@ -967,14 +988,40 @@ run_freq() {
 }
 
 run_xray() {
-    local input="$1" url
+    local input="$1" url index=0
+    local report_root="$OUTPUT_DIR/misc/xray-reports"
+    local report_dir="$report_root/$RUN_ID" report_file rc
+
+    [[ ! -L "$report_root" ]] || die "Diretório de relatórios Xray não pode ser link simbólico: $report_root"
+    if [[ -e "$report_root" && ! -d "$report_root" ]]; then
+        die "Diretório de relatórios Xray deve ser um diretório: $report_root"
+    fi
+    mkdir -p -- "$report_root"
+    [[ ! -e "$report_dir" && ! -L "$report_dir" ]] || die "Diretório de relatórios desta execução já existe: $report_dir"
+    mkdir -m 700 -- "$report_dir"
+
+    [[ ! -L "$OUTPUT_DIR/misc/xray.html" ]] || die "Relatório Xray não pode ser link simbólico: $OUTPUT_DIR/misc/xray.html"
+    if [[ -e "$OUTPUT_DIR/misc/xray.html" && ! -f "$OUTPUT_DIR/misc/xray.html" ]]; then
+        die "Relatório Xray deve ser um arquivo regular: $OUTPUT_DIR/misc/xray.html"
+    fi
+    rm -f -- "$OUTPUT_DIR/misc/xray.html"
     : > "$OUTPUT_DIR/misc/xray.txt"
+
     while IFS= read -r url; do
         [[ -n "$url" ]] || continue
-        xray webscan --plugins cmd-injection,sqldet,xss --url "$url" --html-output "$OUTPUT_DIR/misc/xray.html" >> "$OUTPUT_DIR/misc/xray.txt" 2>&1 || return $?
+        index=$((index + 1))
+        report_file="$report_dir/target-$(printf '%04d' "$index").html"
+        [[ ! -e "$report_file" && ! -L "$report_file" ]] || die "Arquivo de relatório Xray já existe: $report_file"
+        if xray webscan --plugins cmd-injection,sqldet,xss --url "$url" --html-output "$report_file" >> "$OUTPUT_DIR/misc/xray.txt" 2>&1; then
+            if [[ -f "$report_file" && ! -L "$report_file" ]]; then
+                cp -- "$report_file" "$OUTPUT_DIR/misc/xray.html"
+            fi
+        else
+            rc=$?
+            return "$rc"
+        fi
     done < "$input"
 }
-
 run_jaeles() {
     local input="$1" url
     : > "$OUTPUT_DIR/misc/jaeles.txt"
