@@ -182,6 +182,12 @@ vars_results/
 ├── log4j/
 ├── nuclei/
 ├── misc/
+│   ├── xray.html
+│   ├── xray.txt
+│   └── xray-reports/
+│       └── <run-id>/
+│           ├── target-0001.html
+│           └── target-0002.html
 └── meta/
     ├── run.txt
     ├── targets.txt
@@ -194,7 +200,7 @@ vars_results/
     └── out-of-scope.tsv
 ```
 
-Os arquivos TSV têm cabeçalho e podem ser processados por ferramentas Unix. `tool-status.tsv` registra disponibilidade e localização. `execution-status.tsv` registra etapas executadas, ignoradas ou falhas, com código de retorno e duração. `module-status.tsv` registra o estado de cada módulo. `scope.txt` contém os hosts autorizados normalizados, e `out-of-scope.tsv` registra URLs bloqueadas ou liberadas por exceção. `summary.txt` reúne os metadados e as contagens finais.
+Os relatórios HTML do Xray são preservados por alvo em `misc/xray-reports/<run-id>/target-NNNN.html`, evitando que a execução de um alvo sobrescreva o relatório anterior. Para compatibilidade, `misc/xray.html` continua contendo o último relatório HTML gerado, enquanto `misc/xray.txt` reúne a saída textual de todos os alvos. Os arquivos TSV têm cabeçalho e podem ser processados por ferramentas Unix. `tool-status.tsv` registra disponibilidade e localização. `execution-status.tsv` registra etapas executadas, ignoradas ou falhas, com código de retorno e duração; falhas de um host do ParamSpider não são mascaradas pelo sucesso de outro. `module-status.tsv` registra o estado de cada módulo. `scope.txt` contém os hosts autorizados normalizados, e `out-of-scope.tsv` registra URLs bloqueadas ou liberadas por exceção. `summary.txt` reúne os metadados e as contagens finais.
 
 ## Tratamento de falhas e códigos de saída
 
@@ -219,10 +225,13 @@ bash tests/test_runtime.sh
 bash tests/test_inventory.sh
 bash tests/test_pipeline.sh
 bash tests/test_scope.sh
-shellcheck -x vars.sh tests/test_cli.sh tests/test_runtime.sh tests/test_inventory.sh tests/test_pipeline.sh tests/test_scope.sh
+bash tests/test_output_symlinks.sh
+bash tests/test_paramspider_status.sh
+bash tests/test_xray_reports.sh
+shellcheck -x vars.sh tests/test_cli.sh tests/test_runtime.sh tests/test_inventory.sh tests/test_pipeline.sh tests/test_scope.sh tests/test_output_symlinks.sh tests/test_paramspider_status.sh tests/test_xray_reports.sh
 ```
 
-A suíte cobre parsing de ajuda e versão, rejeição de opções inválidas, validação estrita de URL, deduplicação, criação de metadados, isolamento de saída, precedência CLI sobre ambiente, continuidade após falha, preservação do status final não zero, bloqueio de hosts externos, proteção contra hosts parecidos e parsing ambíguo, inclusão explícita de subdomínios, arquivo autoritativo de escopo, IPv6, exceção auditável sem duplicatas, filtragem antes do Airixss, inventário das ferramentas e um smoke test do pipeline completo com stubs locais. Nenhum teste dispara scanners contra um sistema real.
+A suíte cobre parsing de ajuda e versão, rejeição de opções inválidas, validação estrita de URL, deduplicação, criação de metadados, isolamento de saída, precedência CLI sobre ambiente, continuidade após falha, preservação do status final não zero, bloqueio de hosts externos, proteção contra hosts parecidos e parsing ambíguo, inclusão explícita de subdomínios, arquivo autoritativo de escopo, IPv6, exceção auditável sem duplicatas, filtragem antes do Airixss, inventário das ferramentas, propagação de falhas parciais do ParamSpider, preservação de relatórios Xray por alvo e rejeição de destinos Xray simbólicos. Nenhum teste dispara scanners contra um sistema real.
 
 O repositório também possui uma workflow de GitHub Actions em `.github/workflows/ci.yml`. Cada push para `main` e cada pull request executa a validação de sintaxe, os testes de runtime, inventário, pipeline e escopo, além do ShellCheck em um runner Ubuntu.
 
