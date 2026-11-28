@@ -773,6 +773,7 @@ run_log4j_target() {
 
 run_paramspider() {
     local targets="$1" url host hosts="$TMP_DIR/paramspider-hosts.txt"
+    local first_failure=0 command_rc
     : > "$hosts"
     while IFS= read -r url; do
         [[ -n "$url" ]] || continue
@@ -783,11 +784,24 @@ run_paramspider() {
     while IFS= read -r host; do
         [[ -n "$host" ]] || continue
         if [[ -f "$PARAMSPIDER" ]]; then
-            "$PYTHON_BIN" "$PARAMSPIDER" -d "$host" --quiet
+            if "$PYTHON_BIN" "$PARAMSPIDER" -d "$host" --quiet; then
+                :
+            else
+                command_rc=$?
+                (( first_failure != 0 )) || first_failure="$command_rc"
+                warn "ParamSpider falhou para ${host} (rc=${command_rc})"
+            fi
         else
-            paramspider -d "$host" --quiet
+            if paramspider -d "$host" --quiet; then
+                :
+            else
+                command_rc=$?
+                (( first_failure != 0 )) || first_failure="$command_rc"
+                warn "ParamSpider falhou para ${host} (rc=${command_rc})"
+            fi
         fi
     done < "$hosts"
+    return "$first_failure"
 }
 
 run_xsstrike_all() {
